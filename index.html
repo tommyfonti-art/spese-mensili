@@ -225,7 +225,7 @@ button:disabled{opacity:.6;cursor:default}
     START = nuovo;
     // le spese settimanali si rifanno con le nuove date del mese
     state.items = state.items.filter(function(i){ return !i.r; });
-    (state.weekly || []).forEach(function(r){ r.done = {}; });
+    (state.weekly || []).forEach(function(r){ r.done = {}; if (r.inizio) { var q = r.inizio.split('-'); r.from = periodOf(new Date(+q[0], +q[1] - 1, +q[2])); } });
     // le ricorrenti mensili restano dove sono: i mesi fino a oggi si considerano già fatti, quelli futuri si riempiono da soli
     var oggiP = periodOf(new Date());
     (state.monthly || []).forEach(function(r){
@@ -268,6 +268,87 @@ button:disabled{opacity:.6;cursor:default}
     }
     return out;
   }
+  // ---- fine della ripetizione: r.fine è l'ultima data compresa (AAAA-MM-GG); se manca, per sempre ----
+  function isoDi(d){ return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function dataLunga(iso){ var p = iso.split('-'); return +p[2] + ' ' + MESI_LUNGHI[+p[1] - 1] + ' ' + p[0]; }
+  // le date della spesa ricorrente r dentro il mese k
+  function dateRegola(r, k){
+    var out;
+    if (r.w != null && r.day == null) out = dateSettimanali(k, r.w, r.ogni, r.ancora);
+    else { var d = dataVera(k, giornoPer(k, r.day)); out = d ? [d] : []; }
+    return out.filter(function(d){ return !r.inizio || isoDi(d) >= r.inizio; });
+  }
+  // la stessa spesa già scritta a mano in quel mese (serve quando una spesa diventa ricorrente, per non doppiarla)
+  function giaScritta(r, k, day){
+    var n = r.name.toLowerCase();
+    return state.items.filter(function(i){ return !i.r && !i.rm && i.m === k && i.name.toLowerCase() === n && (day == null || i.day === day); })[0];
+  }
+  // mette nel mese k la data d della ricorrente r, se non c'è già
+  function aggiungiVoce(r, k, d){
+    var sett = r.w != null && r.day == null, campo = sett ? 'r' : 'rm', day = d.getDate();
+    if (state.items.some(function(i){ return i[campo] === r.id && i.m === k && (!sett || i.day === day); })) return;
+    var esiste = r.adotta ? giaScritta(r, k, sett ? day : null) : null;
+    if (esiste) { esiste[campo] = r.id; return; }
+    var v = { id: newId(), m: k, name: r.name, amt: r.amt, day: day, pay: r.pay };
+    v[campo] = r.id;
+    state.items.push(v);
+  }
+  // cambia l'ultima data di una ricorrente, toccando solo i mesi da 'daMese' in poi
+  function impostaFine(r, fine, daMese, tieni){
+    var vecchia = r.fine || '';
+    if (fine === vecchia) return;
+    if (fine) r.fine = fine; else delete r.fine;
+    var campo = r.w != null && r.day == null ? 'r' : 'rm';
+    if (fine) state.items = state.items.filter(function(i){
+      if (i[campo] !== r.id || i.m < daMese || i.id === tieni) return true;
+      var d = dataVera(i.m, i.day);
+      return !d || isoDi(d) <= fine;
+    });
+    // allungata: nei mesi già preparati si aggiungono le date che prima restavano fuori
+    if (vecchia && (!fine || fine > vecchia)) Object.keys(r.done || {}).forEach(function(k){
+      if (k < daMese) return;
+      dateRegola(r, k).forEach(function(d){ var x = isoDi(d); if (x > vecchia && (!fine || x <= fine)) aggiungiVoce(r, k, d); });
+    });
+  }
+  // elenco delle prossime date a partire da 'prima', per scegliere l'ultima volta
+  function prossimeDate(tipo, prima, giornoMese){
+    var out = [], i;
+    if (tipo === 'mese') {
+      var k = periodOf(prima);
+      for (i = 0; i < 61; i++) { var kk = shift(k, i), d = dataVera(kk, giornoPer(kk, giornoMese)); if (d) out.push(d); }
+    } else {
+      var passo = tipo === 'sett2' ? 14 : 7, n = tipo === 'sett2' ? 79 : 105;
+      for (i = 0; i < n; i++) out.push(new Date(prima.getFullYear(), prima.getMonth(), prima.getDate() + passo * i));
+    }
+    return out;
+  }
+  // riempie il menu «Ultima volta» tenendo, se possibile, la scelta già fatta
+  function opzioniFine(sel, date, voluta, conta, firma){
+    if (sel.getAttribute('data-firma') === firma) return;
+    sel.setAttribute('data-firma', firma);
+    var iso = date.map(isoDi), scelta = '';
+    if (voluta) {
+      scelta = iso.indexOf(voluta) >= 0 ? voluta : '';
+      if (!scelta) { // è cambiato il giorno: si resta nello stesso mese
+        var stesso = iso.filter(function(x){ return x.slice(0, 7) === voluta.slice(0, 7); });
+        scelta = stesso.filter(function(x){ return x >= voluta; })[0] || stesso[stesso.length - 1] || '';
+      }
+    }
+    var h = '<option value="">Per sempre</option>';
+    if (voluta && !scelta) { h += '<option value="' + voluta + '">' + dataLunga(voluta) + '</option>'; scelta = voluta; }
+    iso.forEach(function(x, i){ h += '<option value="' + x + '">' + dataLunga(x) + (conta ? ' · ' + (i + 1) + (i ? ' volte' : ' volta') : '') + '</option>'; });
+    sel.innerHTML = h;
+    sel.value = scelta;
+  }
+  function campoFine(valore, nascosto){
+    return '<div data-fine' + (nascosto ? ' hidden' : '') + '><label>Ultima volta<select name="fine"><option value="' + esc(valore || '') + '" selected>' + (valore ? esc(dataLunga(valore)) : 'Per sempre') + '</option></select></label></div>';
+  }
+  function regolaDi(it){
+    if (!it) return null;
+    var l = it.r ? state.weekly : (it.rm ? state.monthly : null), id = it.r || it.rm;
+    return (l || []).filter(function(x){ return x.id === id; })[0] || null;
+  }
+
   // per ogni spesa che si ripete ogni settimana, mette nel mese k le sue date (una volta sola per mese)
   function riempiSettimanali(k){
     var cambiato = false;
@@ -275,9 +356,7 @@ button:disabled{opacity:.6;cursor:default}
       if (!r.done) r.done = {};
       if (k < r.from || r.done[k]) return;
       r.done[k] = 1; cambiato = true;
-      dateSettimanali(k, r.w, r.ogni, r.ancora).forEach(function(d){
-        state.items.push({ id: newId(), m: k, name: r.name, amt: r.amt, day: d.getDate(), pay: r.pay, r: r.id });
-      });
+      dateRegola(r, k).forEach(function(d){ if (!r.fine || isoDi(d) <= r.fine) aggiungiVoce(r, k, d); });
     });
     return cambiato;
   }
@@ -290,8 +369,7 @@ button:disabled{opacity:.6;cursor:default}
       if (!r.done) r.done = {};
       if (k < r.from || r.done[k]) return;
       r.done[k] = 1; cambiato = true;
-      if (state.items.some(function(i){ return i.rm === r.id && i.m === k; })) return;
-      state.items.push({ id: newId(), m: k, name: r.name, amt: r.amt, day: giornoPer(k, r.day), pay: r.pay, rm: r.id });
+      dateRegola(r, k).forEach(function(d){ if (!r.fine || isoDi(d) <= r.fine) aggiungiVoce(r, k, d); });
     });
     return cambiato;
   }
@@ -328,33 +406,34 @@ button:disabled{opacity:.6;cursor:default}
 
   function formHtml(it){
     var isNew = !it.id;
-    return '<form class="form" data-form novalidate>' +
+    var regola = isNew ? null : regolaDi(it);
+    var settimana = isNew && it.rep === 'sett'; // solo per una spesa nuova settimanale si sceglie il giorno della settimana
+    function quanto(v, testo){ return '<label class="seg"><input type="radio" name="rep" value="' + v + '"' + ((it.rep || 'una') === v ? ' checked' : '') + '><span>' + testo + '</span></label>'; }
+    return '<form class="form" data-form data-id="' + esc(it.id || '') + '" novalidate>' +
       '<label>Nome<input type="text" name="name" autocomplete="off" placeholder="es. Mutuo" value="' + esc(it.name || '') + '"></label>' +
       '<div class="two">' +
         '<label>Importo (€)<input type="text" name="amt" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + (it.amt ? esc(String(it.amt).replace('.', ',')) : '') + '"></label>' +
-        '<div data-once' + (it.rep === 'sett' ? ' hidden' : '') + '><label>Giorno di scadenza<input type="text" name="day" inputmode="numeric" autocomplete="off" placeholder="GG" value="' + esc(it.day || '') + '"></label></div>' +
-        '<div data-week' + (it.rep === 'sett' ? '' : ' hidden') + '><label>Che giorno<select name="wd">' + [1,2,3,4,5,6,0].map(function(g){ return '<option value="' + g + '"' + (g === (it.wd == null ? 1 : it.wd) ? ' selected' : '') + '>' + GIORNI[g] + '</option>'; }).join('') + '</select></label></div>' +
+        '<div data-once' + (settimana ? ' hidden' : '') + '><label>Giorno di scadenza<input type="text" name="day" inputmode="numeric" autocomplete="off" placeholder="GG" value="' + esc(it.day || '') + '"></label></div>' +
+        '<div data-week' + (settimana ? '' : ' hidden') + '><label>Che giorno<select name="wd">' + [1,2,3,4,5,6,0].map(function(g){ return '<option value="' + g + '"' + (g === (it.wd == null ? 1 : it.wd) ? ' selected' : '') + '>' + GIORNI[g] + '</option>'; }).join('') + '</select></label></div>' +
       '</div>' +
-      '<p class="hint" data-hint aria-live="polite"' + (it.rep === 'sett' ? ' hidden' : '') + '>' + (it.day ? esc(frase(cur, +it.day).t) : '') + '</p>' +
-      (isNew ? '<fieldset><legend>Quanto spesso</legend><div class="segs tre">' +
-        '<label class="seg"><input type="radio" name="rep" value="una"' + (it.rep === 'sett' || it.rep === 'mese' ? '' : ' checked') + '><span>Una volta</span></label>' +
-        '<label class="seg"><input type="radio" name="rep" value="sett"' + (it.rep === 'sett' ? ' checked' : '') + '><span>Ogni settimana</span></label>' +
-        '<label class="seg"><input type="radio" name="rep" value="mese"' + (it.rep === 'mese' ? ' checked' : '') + '><span>Ogni mese</span></label>' +
-      '</div></fieldset>' : '') +
-      (it.r ? '<p class="note">Questa spesa si ripete ' + frequenzaSett(it.r) + '. Le modifiche valgono solo per questa data.</p>' : '') +
-      (it.rm && esisteMensile(it.rm) ? '<p class="note">Questa spesa si ripete ogni mese. Le modifiche valgono solo per questo mese: per cambiarla sempre usa «Ricorrenti».</p>' : '') +
+      '<p class="hint" data-hint aria-live="polite"' + (settimana ? ' hidden' : '') + '>' + (it.day ? esc(frase(cur, +it.day).t) : '') + '</p>' +
+      (regola ? '' : '<fieldset><legend>Quanto spesso</legend><div class="segs">' +
+        quanto('una', 'Una volta') + quanto('sett', 'Ogni settimana') + quanto('sett2', 'Ogni 2 settimane') + quanto('mese', 'Ogni mese') +
+      '</div></fieldset>') +
+      (regola && it.r ? '<p class="note">Questa spesa si ripete ' + frequenzaSett(it.r) + '. Nome, importo, giorno e pagamento cambiano solo per questa data; «Ultima volta» vale per tutta la ripetizione.</p>' : '') +
+      (regola && it.rm ? '<p class="note">Questa spesa si ripete ogni mese. Nome, importo, giorno e pagamento cambiano solo per questo mese (per cambiarli sempre usa «Ricorrenti»); «Ultima volta» vale per tutta la ripetizione.</p>' : '') +
+      campoFine(regola && regola.fine, !regola && (it.rep || 'una') === 'una') +
       '<fieldset><legend>Come si paga</legend><div class="segs">' +
         '<label class="seg"><input type="radio" name="pay" value="conto"' + (it.pay !== 'contanti' ? ' checked' : '') + '><span>Banca</span></label>' +
         '<label class="seg c"><input type="radio" name="pay" value="contanti"' + (it.pay === 'contanti' ? ' checked' : '') + '><span>Contanti</span></label>' +
       '</div></fieldset>' +
       (formError ? '<p class="err" role="alert">' + esc(formError) + '</p>' : '') +
       '<div class="actions">' +
-        '<button type="submit" class="btn primary">Salva</button>' +
-        '<button type="button" class="btn" data-act="cancel">Annulla</button>' +
         (isNew ? '' : '<button type="button" class="btn danger" data-act="delete">Elimina</button>') +
+        '<button type="button" class="btn" data-act="cancel">Annulla</button>' +
+        '<button type="submit" class="btn primary">Salva</button>' +
       '</div>' +
-      (it.r ? '<div class="actions"><button type="button" class="btn danger" data-act="stop-rep">Ferma la ripetizione da questa data in poi</button></div>' : '') +
-      (it.rm && esisteMensile(it.rm) ? '<div class="actions"><button type="button" class="btn danger" data-act="stop-rep">Ferma la ripetizione da questo mese in poi</button></div>' : '') +
+      (regola ? '<div class="actions"><button type="button" class="btn danger" data-act="stop-rep">' + (it.r ? 'Togli questa data e tutte le successive' : 'Togli questo mese e tutti i successivi') + '</button></div>' : '') +
       (isNew ? '' : '<div class="actions"><button type="button" class="btn" data-act="move" data-d="-1">‹ Mese prima<br><small>' + esc(label(shift(cur, -1))) + '</small></button><button type="button" class="btn" data-act="move" data-d="1">Mese dopo ›<br><small>' + esc(label(shift(cur, 1))) + '</small></button></div>') +
       '</form>';
   }
@@ -364,9 +443,10 @@ button:disabled{opacity:.6;cursor:default}
       '<label>A chi devi dare i soldi<input type="text" name="name" autocomplete="off" placeholder="es. Meccanico" value="' + esc(d.name || '') + '"></label>' +
       '<label>Quanto devi ancora dare (€)<input type="text" name="amt" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + (d.amt ? esc(String(d.amt).replace('.', ',')) : '') + '"></label>' +
       (debtError ? '<p class="err" role="alert">' + esc(debtError) + '</p>' : '') +
-      '<div class="actions"><button type="submit" class="btn primary">Salva</button>' +
-      '<button type="button" class="btn" data-act="debt-cancel">Annulla</button>' +
+      '<div class="actions">' +
       (d.id ? '<button type="button" class="btn danger" data-act="debt-done">' + (armedDebt ? 'Sicuro? Tocca ancora' : 'Saldato, toglilo') + '</button>' : '') +
+      '<button type="button" class="btn" data-act="debt-cancel">Annulla</button>' +
+      '<button type="submit" class="btn primary">Salva</button>' +
       '</div></form>';
   }
   function debtHtml(){
@@ -453,7 +533,7 @@ button:disabled{opacity:.6;cursor:default}
         if (editing === i.id) { h += '<li>' + formHtml(i) + '</li>'; return; }
         h += '<li class="item"><button class="row" data-act="edit" data-id="' + esc(i.id) + '">' +
           '<span class="day ' + (isCont ? 'cont' : 'conto') + '" aria-label="' + esc(frase(cur, i.day).t) + '"><span class="dm">' + MESI3[realMonth(cur, i.day)] + '</span><span class="dn">' + i.day + '</span></span>' +
-          '<span><span class="name">' + esc(i.name) + '</span><span class="meta" style="display:block"><span class="tag ' + (isCont ? 'cont' : 'conto') + '">' + (isCont ? 'Contanti' : 'Banca') + '</span>' + (dataVera(cur, i.day) ? ' <span class="wd">· ' + GIORNI[dataVera(cur, i.day).getDay()] + '</span>' : '') + (i.rm && esisteMensile(i.rm) ? ' <span class="wd">· ogni mese</span>' : '') + '</span></span>' +
+          '<span><span class="name">' + esc(i.name) + '</span><span class="meta" style="display:block"><span class="tag ' + (isCont ? 'cont' : 'conto') + '">' + (isCont ? 'Contanti' : 'Banca') + '</span>' + (dataVera(cur, i.day) ? ' <span class="wd">· ' + GIORNI[dataVera(cur, i.day).getDay()] + '</span>' : '') + (regolaDi(i) ? ' <span class="wd">· ' + (i.r ? frequenzaSett(i.r) : 'ogni mese') + '</span>' : '') + '</span></span>' +
           '<span class="amt">' + eur(i.amt) + '</span></button>' +
           '<button type="button" class="trash" data-act="trash" data-id="' + esc(i.id) + '" aria-label="Elimina ' + esc(i.name) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/><path d="M10 11v6M14 11v6"/></svg></button></li>';
       });
@@ -473,29 +553,38 @@ button:disabled{opacity:.6;cursor:default}
     h += '<p class="status" role="status">' + esc(msg) + '</p>';
 
     app.innerHTML = h;
-    var f = app.querySelector('[data-form] input[name=name], [data-debt-form] input[name=name]');
-    if (f) {
-      try { f.focus({ preventScroll: true }); } catch(e) { f.focus(); }
-      var fm = f.closest('form');
-      var porta = function(){ if (fm && fm.isConnected) fm.scrollIntoView({ block: 'start' }); };
-      porta(); setTimeout(porta, 120); setTimeout(porta, 350);
+    var fm = app.querySelector('[data-form], [data-debt-form]');
+    if (fm) {
+      // la tastiera si apre da sola solo per una voce nuova; modificandone una si apre quando si tocca un campo
+      var nuova = fm.hasAttribute('data-form') ? editing === 'new' : debtEditing === 'new';
+      if (nuova) { var f = fm.elements.name; try { f.focus({ preventScroll: true }); } catch(e) { f.focus(); } }
+      if (fm.hasAttribute('data-form')) mostraAvviso(fm);
+      fm.scrollIntoView({ block: 'start' });
     }
   }
 
-  // la tastiera non deve coprire i tasti della scheda: si lascia spazio sotto e si porta la scheda in alto
+  // la tastiera non deve coprire i tasti della scheda: si lascia spazio sotto e, SOLO quando si apre,
+  // si porta la scheda in alto una volta. Mentre si scorre non si tocca più niente (altrimenti la pagina trema).
   (function(){
     var vv = window.visualViewport;
     if (!vv) return;
-    function adatta(){
-      var tast = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
-      document.body.style.paddingBottom = tast ? (tast + 16) + 'px' : '';
-      if (tast) {
+    var tastiera = 0, timer = null;
+    vv.addEventListener('resize', function(){
+      var h = Math.round(window.innerHeight - vv.height);
+      if (h < 120) { // tastiera chiusa
+        clearTimeout(timer);
+        if (tastiera) { tastiera = 0; document.body.style.paddingBottom = ''; }
+        return;
+      }
+      var appenaAperta = !tastiera;
+      if (h > tastiera) { tastiera = h; document.body.style.paddingBottom = (h + 16) + 'px'; }
+      if (appenaAperta) timer = setTimeout(function(){
         var fm = document.querySelector('[data-form], [data-debt-form]');
         if (fm) fm.scrollIntoView({ block: 'start' });
-      }
-    }
-    vv.addEventListener('resize', adatta);
-    vv.addEventListener('scroll', function(){ if (!document.querySelector('[data-form], [data-debt-form]')) document.body.style.paddingBottom = ''; });
+      }, 250);
+    });
+    // se il dito tocca lo schermo comanda lui
+    document.addEventListener('touchstart', function(){ clearTimeout(timer); }, { passive: true });
   })();
 
   // ---- accesso (email e password) e salvataggio: Firestore via REST, un archivio privato per ogni utente ----
@@ -1168,6 +1257,18 @@ button:disabled{opacity:.6;cursor:default}
       h.textContent = d ? 'Quel giorno è ' + GIORNI[d.getDay()] + ': da lì si ripete ogni 2 settimane.' : '';
       h.hidden = !d;
     }
+    // le date proposte per «Ultima volta», dal mese in corso in poi
+    var regola = (state.monthly || []).concat(state.weekly || []).filter(function(x){ return x.id === recEditing; })[0];
+    var k = periodOf(new Date()); if (regola && regola.from > k) k = regola.from;
+    var gm = parseInt(form.elements.day.value, 10), prima = null;
+    if (t === 'mese') { if (gm >= 1 && gm <= 31) prima = dataVera(k, giornoPer(k, gm)); }
+    else if (t === 'sett') prima = dateSettimanali(k, parseInt(form.elements.wd.value, 10))[0];
+    else {
+      var an = dataIso(form.elements.ancora.value);
+      if (an) { prima = an; var inizioK = dateSettimanali(k, an.getDay())[0]; while (prima < inizioK) prima = new Date(prima.getFullYear(), prima.getMonth(), prima.getDate() + 14); }
+    }
+    var sel = form.elements.fine;
+    opzioniFine(sel, prima ? prossimeDate(t, prima, gm) : [], sel.value, !regola, t + '|' + (prima ? isoDi(prima) : '') + '|' + gm);
   }
   function recForm(r){
     var tipo = r.tipo || 'mese', nuova = !r.id;
@@ -1186,16 +1287,22 @@ button:disabled{opacity:.6;cursor:default}
       '<p class="note" data-rt="mese"' + hid('mese') + '>Se in un mese quel giorno non c\'è (per esempio il 31), la spesa va all\'ultimo giorno del mese.</p>' +
       '<p class="note" data-rt="sett"' + hid('sett') + '>L\'app trova da sola tutte le date di quel giorno nel tuo mese: a volte sono 4, a volte 5.</p>' +
       '<p class="note" data-rt="sett2"' + hid('sett2') + '>Scegli la prima data: le altre cadono una ogni 2 settimane da lì, e l\'app le mette da sola in ogni mese.</p>' +
+      campoFine(r.fine, false) +
       '<fieldset><legend>Come si paga</legend><div class="segs">' +
         '<label class="seg"><input type="radio" name="pay" value="conto"' + (r.pay !== 'contanti' ? ' checked' : '') + '><span>Banca</span></label>' +
         '<label class="seg c"><input type="radio" name="pay" value="contanti"' + (r.pay === 'contanti' ? ' checked' : '') + '><span>Contanti</span></label>' +
       '</div></fieldset>' +
       (r.id ? '<p class="note">Le modifiche valgono dal mese in corso in poi. I mesi passati restano come sono.</p>' : '') +
       (recError ? '<p class="err" role="alert">' + esc(recError) + '</p>' : '') +
-      '<div class="actions"><button type="submit" class="btn primary">Salva</button>' +
-      '<button type="button" class="btn" data-act="rec-cancel">Annulla</button>' +
+      '<div class="actions">' +
       (r.id ? '<button type="button" class="btn danger" data-act="rec-delete">' + (armedRec ? 'Sicuro? Tocca ancora' : 'Elimina') + '</button>' : '') +
+      '<button type="button" class="btn" data-act="rec-cancel">Annulla</button>' +
+      '<button type="submit" class="btn primary">Salva</button>' +
       '</div></form>';
+  }
+  function finoA(r){
+    if (!r.fine) return '';
+    return (r.fine < isoDi(new Date()) ? ' · finita il ' : ' · fino al ') + dataLunga(r.fine);
   }
   function renderRicorrenti(){
     var h = '<header class="top"><div class="mid"><h1 class="month">Spese ricorrenti</h1><p class="sub">Tornano da sole, ogni mese o ogni settimana</p></div></header>' +
@@ -1205,7 +1312,7 @@ button:disabled{opacity:.6;cursor:default}
     var sett = (state.weekly || []).slice().sort(function(a, b){ return a.name.localeCompare(b.name, 'it'); });
     mens.forEach(function(r){
       if (recEditing === r.id) { h += '<li>' + recForm(Object.assign({ tipo: 'mese' }, r)) + '</li>'; return; }
-      h += '<li><button class="rec-row" data-act="rec-edit" data-id="' + esc(r.id) + '"><span class="rn"><b>' + esc(r.name) + '</b><span>il ' + r.day + ' di ogni mese · ' + (r.pay === 'contanti' ? 'Contanti' : 'Banca') + '</span></span><span class="ra">' + eur(r.amt) + '</span></button></li>';
+      h += '<li><button class="rec-row" data-act="rec-edit" data-id="' + esc(r.id) + '"><span class="rn"><b>' + esc(r.name) + '</b><span>il ' + r.day + ' di ogni mese · ' + (r.pay === 'contanti' ? 'Contanti' : 'Banca') + finoA(r) + '</span></span><span class="ra">' + eur(r.amt) + '</span></button></li>';
     });
     if (recEditing === 'new') h += '<li>' + recForm({ pay: 'conto', tipo: 'mese' }) + '</li>';
     h += '</ul>';
@@ -1218,7 +1325,7 @@ button:disabled{opacity:.6;cursor:default}
         var t = tipoDi(r);
         if (recEditing === r.id) { h += '<li>' + recForm(Object.assign({}, r, { tipo: t })) + '</li>'; return; }
         var quando = t === 'sett2' ? 'ogni 2 settimane, di ' + GIORNI[r.w] : 'ogni ' + GIORNI[r.w];
-        h += '<li><button class="rec-row" data-act="rec-edit" data-id="' + esc(r.id) + '"><span class="rn"><b>' + esc(r.name) + '</b><span>' + quando + ' · ' + (r.pay === 'contanti' ? 'Contanti' : 'Banca') + '</span></span><span class="ra">' + eur(r.amt) + '</span></button></li>';
+        h += '<li><button class="rec-row" data-act="rec-edit" data-id="' + esc(r.id) + '"><span class="rn"><b>' + esc(r.name) + '</b><span>' + quando + ' · ' + (r.pay === 'contanti' ? 'Contanti' : 'Banca') + finoA(r) + '</span></span><span class="ra">' + eur(r.amt) + '</span></button></li>';
       });
       h += '</ul></section>';
     }
@@ -1226,7 +1333,7 @@ button:disabled{opacity:.6;cursor:default}
     var rf0 = app.querySelector('[data-rec-form]');
     if (rf0) mostraTipoRec(rf0);
     var f = app.querySelector('[data-rec-form] input[name=name]');
-    if (f) { try { f.focus({ preventScroll: true }); } catch(e) { f.focus(); } var fm = f.closest('form'); setTimeout(function(){ if (fm.isConnected) fm.scrollIntoView({ block: 'start' }); }, 120); }
+    if (f) { if (recEditing === 'new') { try { f.focus({ preventScroll: true }); } catch(e) { f.focus(); } } f.closest('form').scrollIntoView({ block: 'start' }); }
   }
   function salvaRicorrente(form){
     var name = form.elements.name.value.trim(), rawA = form.elements.amt.value, amt = parseAmount(rawA);
@@ -1234,6 +1341,7 @@ button:disabled{opacity:.6;cursor:default}
     var rawAn = form.elements.ancora.value, anc = dataIso(rawAn);
     var wd = parseInt(form.elements.wd.value, 10);
     var pay = form.elements.pay.value === 'contanti' ? 'contanti' : 'conto';
+    var fine = form.elements.fine.value;
     var radT = form.querySelector('input[name=rtipo]:checked');
     var tipo = radT ? radT.value : form.getAttribute('data-tipo');
     if (!name) recError = 'Scrivi il nome della spesa.';
@@ -1251,6 +1359,7 @@ button:disabled{opacity:.6;cursor:default}
         var rt = f2.querySelector('input[name=rtipo][value=' + tipo + ']');
         if (rt) rt.checked = true;
         mostraTipoRec(f2);
+        if (fine) f2.elements.fine.value = fine;
       }
       return;
     }
@@ -1259,9 +1368,11 @@ button:disabled{opacity:.6;cursor:default}
     if (!state.weekly) state.weekly = [];
     var wFinale = tipo === 'sett2' ? anc.getDay() : wd;
     if (recEditing === 'new') {
-      if (tipo === 'mese') state.monthly.push({ id: newId(), name: name, amt: amt, day: day, pay: pay, from: oggiP, done: {} });
-      else if (tipo === 'sett') state.weekly.push({ id: newId(), name: name, amt: amt, pay: pay, w: wFinale, from: oggiP, done: {} });
-      else state.weekly.push({ id: newId(), name: name, amt: amt, pay: pay, w: wFinale, ogni: 2, ancora: rawAn, from: oggiP, done: {} });
+      var nr = { id: newId(), name: name, amt: amt, pay: pay, from: oggiP, done: {} };
+      if (tipo === 'mese') nr.day = day; else nr.w = wFinale;
+      if (tipo === 'sett2') { nr.ogni = 2; nr.ancora = rawAn; }
+      if (fine) nr.fine = fine;
+      (tipo === 'mese' ? state.monthly : state.weekly).push(nr);
     } else {
       var id = recEditing;
       if (tipo === 'mese') {
@@ -1270,6 +1381,7 @@ button:disabled{opacity:.6;cursor:default}
         state.items.forEach(function(i){
           if (i.rm === id && i.m >= oggiP) { i.name = name; i.amt = amt; i.pay = pay; i.day = giornoPer(i.m, day); }
         });
+        state.monthly.forEach(function(r){ if (r.id === id) impostaFine(r, fine, oggiP); });
       } else {
         state.weekly.forEach(function(r){
           if (r.id !== id) return;
@@ -1277,6 +1389,7 @@ button:disabled{opacity:.6;cursor:default}
           if (tipo === 'sett2') { r.ogni = 2; r.ancora = rawAn; } else { delete r.ogni; delete r.ancora; }
           // dal mese in corso in poi le date si rifanno con i nuovi dati
           Object.keys(r.done || {}).forEach(function(k){ if (k >= oggiP) delete r.done[k]; });
+          impostaFine(r, fine, oggiP);
         });
         state.items = state.items.filter(function(i){ return !(i.r === id && i.m >= oggiP); });
       }
@@ -1340,7 +1453,7 @@ button:disabled{opacity:.6;cursor:default}
         '<p class="note">Molti contano il mese dallo stipendio e non dal primo. Scegli il giorno da cui parte il tuo: con il 1 è il mese normale, con il 27 ottobre va dal 27 ottobre al 26 novembre.</p>' +
         '<label>Il mio mese comincia il giorno<select name="giornoG">' + opz + '</select></label>' +
         '<p class="note" data-anteprima>Il mese in corso andrebbe: ' + esc(anteprimaMese(g.giorno)) + '</p>' +
-        '<div class="actions"><button type="submit" class="btn primary">Avanti</button><button type="button" class="btn" data-act="g-indietro">Indietro</button></div></form>' +
+        '<div class="actions"><button type="button" class="btn" data-act="g-indietro">Indietro</button><button type="submit" class="btn primary">Avanti</button></div></form>' +
         '<div class="more"><button class="quiet" data-act="g-salta">Salta la guida</button></div>';
     } else if (g.passo === 2) {
       h += '<form class="form" data-guida novalidate>' +
@@ -1349,7 +1462,7 @@ button:disabled{opacity:.6;cursor:default}
       g.righe.forEach(function(r){ h += rigaGuida(r); });
       h += '<button type="button" class="btn" data-act="g-aggiungi">+ Un\'altra spesa</button>' +
         (g.err ? '<p class="err" role="alert">' + esc(g.err) + '</p>' : '') +
-        '<div class="actions"><button type="submit" class="btn primary">Avanti</button><button type="button" class="btn" data-act="g-indietro">Indietro</button></div></form>' +
+        '<div class="actions"><button type="button" class="btn" data-act="g-indietro">Indietro</button><button type="submit" class="btn primary">Avanti</button></div></form>' +
         '<div class="more"><button class="quiet" data-act="g-salta">Salta la guida</button></div>';
     } else {
       var tot = 0; g.finali.forEach(function(r){ tot += r.amt; });
@@ -1361,7 +1474,7 @@ button:disabled{opacity:.6;cursor:default}
       } else {
         h += '<p class="note">Nessuna spesa fissa per ora. Quando vuoi, aggiungile da «Ricorrenti».</p>';
       }
-      h += '<div class="actions"><button type="button" class="btn primary" data-act="g-fine">Vai alle mie spese</button><button type="button" class="btn" data-act="g-indietro">Indietro</button></div></div>';
+      h += '<div class="actions"><button type="button" class="btn" data-act="g-indietro">Indietro</button><button type="button" class="btn primary" data-act="g-fine">Vai alle mie spese</button></div></div>';
     }
     app.innerHTML = h;
   }
@@ -1605,13 +1718,16 @@ button:disabled{opacity:.6;cursor:default}
     var amt = parseAmount(f.elements.amt.value);
     var day = parseInt(f.elements.day.value, 10);
     var pay = f.elements.pay.value === 'contanti' ? 'contanti' : 'conto';
-    var sett = editing === 'new' && f.elements.rep && f.elements.rep.value === 'sett';
-    var mese = editing === 'new' && f.elements.rep && f.elements.rep.value === 'mese';
+    var rep = f.elements.rep ? f.elements.rep.value : 'una';
+    var voce = state.items.filter(function(i){ return i.id === editing; })[0];
+    var sett = editing === 'new' && rep === 'sett';
+    var mese = editing === 'new' && rep === 'mese';
+    var fine = f.elements.fine ? f.elements.fine.value : '';
     var wd = parseInt(f.elements.wd.value, 10);
     if (!name) formError = 'Scrivi il nome della spesa.';
     else if (!(amt > 0)) formError = 'Scrivi un importo, ad esempio 450,00.';
     else if (!sett && !(day >= 1 && day <= 31)) formError = 'Il giorno deve essere tra 1 e 31.';
-    else if (!sett && !mese && !dataVera(cur, day) && (editing === 'new' || !state.items.some(function(i){ return i.id === editing && i.day === day; }))) formError = frase(cur, day).t + ': scegli un altro giorno.';
+    else if (!sett && !mese && !dataVera(cur, day) && (editing === 'new' || rep !== 'una' || !voce || voce.day !== day)) formError = frase(cur, day).t + ': scegli un altro giorno.';
     else formError = '';
     if (formError) {
       var rawAmt = f.elements.amt.value, rawDay = f.elements.day.value;
@@ -1620,41 +1736,82 @@ button:disabled{opacity:.6;cursor:default}
       if (ff) {
         ff.elements.name.value = name; ff.elements.amt.value = rawAmt; ff.elements.day.value = rawDay;
         ff.querySelector('input[value=' + pay + ']').checked = true;
-        if (sett && ff.elements.rep) { ff.querySelector('input[name=rep][value=sett]').checked = true; ff.elements.wd.value = String(wd); }
-        if (mese && ff.elements.rep) ff.querySelector('input[name=rep][value=mese]').checked = true;
+        if (ff.elements.rep) ff.querySelector('input[name=rep][value=' + rep + ']').checked = true;
+        ff.elements.wd.value = String(wd);
         mostraAvviso(ff);
+        if (fine) ff.elements.fine.value = fine;
       }
       return;
     }
-    if (sett) {
-      var rid2 = newId();
-      state.weekly.push({ id: rid2, name: name, amt: amt, pay: pay, w: wd, from: cur, done: {} });
-      riempiSettimanali(cur);
-    } else if (mese) {
-      if (!state.monthly) state.monthly = [];
-      state.monthly.push({ id: newId(), name: name, amt: amt, day: day, pay: pay, from: cur, done: {} });
-      riempiMensili(cur);
-    } else if (editing === 'new') {
+    if (editing !== 'new') {
+      if (!voce) { editing = null; render(); return; }
+      var vecchiaRegola = regolaDi(voce);
+      voce.name = name; voce.amt = amt; voce.day = day; voce.pay = pay;
+      if (vecchiaRegola) impostaFine(vecchiaRegola, fine, voce.m, voce.id);
+    } else if (rep === 'una') {
       state.items.push({ id: newId(), m: cur, name: name, amt: amt, day: day, pay: pay });
-    } else {
-      state.items.forEach(function(i){ if (i.id === editing) { i.name = name; i.amt = amt; i.day = day; i.pay = pay; } });
+    }
+    // nuova spesa ricorrente, oppure una spesa già scritta che diventa ricorrente
+    if (rep !== 'una') {
+      var daVoce = editing !== 'new' ? voce : null;
+      var regolaN = { id: newId(), name: name, amt: amt, pay: pay, from: cur, done: {} };
+      if (rep === 'mese') regolaN.day = day;
+      else {
+        var primaData = sett ? null : dataVera(cur, day);
+        regolaN.w = sett ? wd : primaData.getDay();
+        if (primaData) regolaN.inizio = isoDi(primaData);
+        if (rep === 'sett2') { regolaN.ogni = 2; regolaN.ancora = isoDi(primaData || dateSettimanali(cur, wd)[0]); }
+      }
+      if (fine) regolaN.fine = fine;
+      var lista = rep === 'mese' ? 'monthly' : 'weekly';
+      if (!state[lista]) state[lista] = [];
+      state[lista].push(regolaN);
+      if (daVoce) {
+        regolaN.adotta = true;
+        delete daVoce.r; delete daVoce.rm;
+        daVoce[rep === 'mese' ? 'rm' : 'r'] = regolaN.id;
+      } else if (rep === 'sett2' && !sett) {
+        regolaN.adotta = true;
+      }
+      if (rep === 'mese') riempiMensili(cur); else riempiSettimanali(cur);
     }
     editing = null; armedDelete = false;
     schedule(); render();
   });
 
-  // mostra/nasconde giorno o giorno della settimana e scrive che giorno è la data digitata
+  // mostra/nasconde giorno o giorno della settimana, prepara «Ultima volta» e scrive che giorno è la data digitata
   function mostraAvviso(form){
-    var sett = form.elements.rep && form.elements.rep.value === 'sett';
+    var voce = state.items.filter(function(i){ return i.id === form.getAttribute('data-id'); })[0];
+    var regola = regolaDi(voce);
+    var rep = form.elements.rep ? form.elements.rep.value : 'una';
+    var sett = !voce && rep === 'sett';
     var a = form.querySelector('[data-once]'), b = form.querySelector('[data-week]'), h = form.querySelector('[data-hint]');
     if (!a || !b || !h) return;
-    a.hidden = !!sett; b.hidden = !sett; h.hidden = !!sett;
+    a.hidden = sett; b.hidden = !sett; h.hidden = sett;
     var v = parseInt(form.elements.day.value, 10);
-    if (sett || !(v >= 1 && v <= 31)) { h.textContent = ''; h.className = 'hint'; return; }
+    var valido = v >= 1 && v <= 31;
+    var fz = form.querySelector('[data-fine]');
+    fz.hidden = !regola && rep === 'una';
+    if (!fz.hidden) {
+      var tipo = regola ? tipoDi(regola) : rep, prima = null;
+      if (regola) {
+        prima = dataVera(voce.m, voce.day) || dateRegola(regola, voce.m)[0];
+        if (prima && tipo !== 'mese') while (prima.getDay() !== regola.w) prima = new Date(prima.getFullYear(), prima.getMonth(), prima.getDate() + 1);
+      }
+      else if (sett) prima = dateSettimanali(cur, parseInt(form.elements.wd.value, 10))[0];
+      else if (valido) prima = dataVera(cur, tipo === 'mese' ? giornoPer(cur, v) : v);
+      var gm = regola ? regola.day : v;
+      var sel = form.elements.fine;
+      opzioniFine(sel, prima ? prossimeDate(tipo, prima, gm) : [], sel.value, !regola, tipo + '|' + (prima ? isoDi(prima) : '') + '|' + gm);
+    }
+    if (sett || !valido) { h.textContent = ''; h.className = 'hint'; return; }
     var fr = frase(cur, v);
     h.textContent = fr.t; h.className = 'hint' + (fr.ok ? '' : ' no');
   }
-  app.addEventListener('input', function(ev){ var fm = ev.target.closest && ev.target.closest('[data-form]'); if (fm) mostraAvviso(fm); });
+  app.addEventListener('input', function(ev){
+    var fm = ev.target.closest && ev.target.closest('[data-form]'); if (fm) mostraAvviso(fm);
+    var fr = ev.target.closest && ev.target.closest('[data-rec-form]'); if (fr) mostraTipoRec(fr);
+  });
   app.addEventListener('change', function(ev){
     var fm = ev.target.closest && ev.target.closest('[data-form]'); if (fm) mostraAvviso(fm);
     var fr = ev.target.closest && ev.target.closest('[data-rec-form]'); if (fr) mostraTipoRec(fr);
