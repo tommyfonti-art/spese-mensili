@@ -1,4 +1,4 @@
-<!doctype html><html lang="it"><head><meta name="versione-app" content="2026-11-30a"><meta charset="utf-8"><script>try{var tm=localStorage.getItem("spese_tema");if(tm==="dark"||tm==="light")document.documentElement.setAttribute("data-theme",tm)}catch(e){}</script><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover"><title>Spese del mese</title><link rel="apple-touch-icon" href="icon.png?v=2"><link rel="icon" href="icon.png?v=2"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Spese"><meta name="theme-color" content="#1F5C46"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700&display=swap"><style id="css">
+<!doctype html><html lang="it"><head><meta name="versione-app" content="2026-11-30b"><meta charset="utf-8"><script>try{var tm=localStorage.getItem("spese_tema");if(tm==="dark"||tm==="light")document.documentElement.setAttribute("data-theme",tm)}catch(e){}</script><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover"><title>Spese del mese</title><link rel="apple-touch-icon" href="icon.png?v=2"><link rel="icon" href="icon.png?v=2"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Spese"><meta name="theme-color" content="#1F5C46"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700&display=swap"><style id="css">
 html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%;}
 :root{
   --bg:#F4F1EA; --surface:#FFFDF8; --ink:#1C2420; --muted:#5F6B64; --line:#DDD8CC;
@@ -230,6 +230,7 @@ button:disabled{opacity:.6;cursor:default}
     var oggiP = periodOf(new Date());
     (state.monthly || []).forEach(function(r){
       r.done = {};
+      if (r.passo && r.ancora) { var q = r.ancora.split('-'); r.from = periodOf(new Date(+q[0], +q[1] - 1, +q[2])); }
       var kk = r.from, n = 0;
       while (kk <= oggiP && n < 600) { r.done[kk] = 1; kk = shift(kk, 1); n++; }
     });
@@ -275,8 +276,23 @@ button:disabled{opacity:.6;cursor:default}
   function dateRegola(r, k){
     var out;
     if (r.w != null && r.day == null) out = dateSettimanali(k, r.w, r.ogni, r.ancora);
-    else { var d = dataVera(k, giornoPer(k, r.day)); out = d ? [d] : []; }
+    else { var d = dataVera(k, giornoPer(k, r.day)); out = d && meseGiusto(r, d) ? [d] : []; }
     return out.filter(function(d){ return !r.inizio || isoDi(d) >= r.inizio; });
+  }
+  // ogni quanti mesi torna una spesa di quel tipo, e il nome da mostrare
+  var PASSI = { mese: 1, sei: 6, anno: 12 };
+  function frequenza(r){ return r.passo === 6 ? 'ogni 6 mesi' : (r.passo === 12 ? 'ogni anno' : 'ogni mese'); }
+  // per le spese ogni 6 mesi o ogni anno: la data cade in un mese giusto, contando dalla prima (r.ancora)?
+  function meseGiusto(r, d){
+    if (!r.passo || !r.ancora) return true;
+    var a = r.ancora.split('-'), diff = (d.getFullYear() - +a[0]) * 12 + d.getMonth() - (+a[1] - 1);
+    return diff >= 0 && diff % r.passo === 0;
+  }
+  // la prima volta di una semestrale o annuale dal mese k in poi
+  function primaDal(k, ancora, passo, giornoMese){
+    var a = ancora.split('-'), kk = periodOf(new Date(+a[0], +a[1] - 1, +a[2])), n = 0;
+    while (kk < k && n++ < 600) kk = shift(kk, passo);
+    return dataVera(kk, giornoPer(kk, giornoMese));
   }
   // la stessa spesa già scritta a mano in quel mese (serve quando una spesa diventa ricorrente, per non doppiarla)
   function giaScritta(r, k, day){
@@ -313,9 +329,9 @@ button:disabled{opacity:.6;cursor:default}
   // elenco delle prossime date a partire da 'prima', per scegliere l'ultima volta
   function prossimeDate(tipo, prima, giornoMese){
     var out = [], i;
-    if (tipo === 'mese') {
-      var k = periodOf(prima);
-      for (i = 0; i < 61; i++) { var kk = shift(k, i), d = dataVera(kk, giornoPer(kk, giornoMese)); if (d) out.push(d); }
+    if (PASSI[tipo]) {
+      var k = periodOf(prima), quante = { mese: 61, sei: 21, anno: 16 }[tipo];
+      for (i = 0; i < quante; i++) { var kk = shift(k, i * PASSI[tipo]), d = dataVera(kk, giornoPer(kk, giornoMese)); if (d) out.push(d); }
     } else {
       var passo = tipo === 'sett2' ? 14 : 7, n = tipo === 'sett2' ? 79 : 105;
       for (i = 0; i < n; i++) out.push(new Date(prima.getFullYear(), prima.getMonth(), prima.getDate() + passo * i));
@@ -418,10 +434,10 @@ button:disabled{opacity:.6;cursor:default}
       '</div>' +
       '<p class="hint" data-hint aria-live="polite"' + (settimana ? ' hidden' : '') + '>' + (it.day ? esc(frase(cur, +it.day).t) : '') + '</p>' +
       (regola ? '' : '<fieldset><legend>Quanto spesso</legend><div class="segs">' +
-        quanto('una', 'Una volta') + quanto('sett', 'Ogni settimana') + quanto('sett2', 'Ogni 2 settimane') + quanto('mese', 'Ogni mese') +
+        quanto('una', 'Una volta') + quanto('sett', 'Ogni settimana') + quanto('sett2', 'Ogni 2 settimane') + quanto('mese', 'Ogni mese') + quanto('sei', 'Ogni 6 mesi') + quanto('anno', 'Ogni anno') +
       '</div></fieldset>') +
       (regola && it.r ? '<p class="note">Questa spesa si ripete ' + frequenzaSett(it.r) + '. Nome, importo, giorno e pagamento cambiano solo per questa data; «Ultima volta» vale per tutta la ripetizione.</p>' : '') +
-      (regola && it.rm ? '<p class="note">Questa spesa si ripete ogni mese. Nome, importo, giorno e pagamento cambiano solo per questo mese (per cambiarli sempre usa «Ricorrenti»); «Ultima volta» vale per tutta la ripetizione.</p>' : '') +
+      (regola && it.rm ? '<p class="note">Questa spesa si ripete ' + frequenza(regola) + '. Nome, importo, giorno e pagamento cambiano solo per questa volta (per cambiarli sempre usa «Ricorrenti»); «Ultima volta» vale per tutta la ripetizione.</p>' : '') +
       campoFine(regola && regola.fine, !regola && (it.rep || 'una') === 'una') +
       '<fieldset><legend>Come si paga</legend><div class="segs">' +
         '<label class="seg"><input type="radio" name="pay" value="conto"' + (it.pay !== 'contanti' ? ' checked' : '') + '><span>Banca</span></label>' +
@@ -433,7 +449,7 @@ button:disabled{opacity:.6;cursor:default}
         '<button type="button" class="btn" data-act="cancel">Annulla</button>' +
         '<button type="submit" class="btn primary">Salva</button>' +
       '</div>' +
-      (regola ? '<div class="actions"><button type="button" class="btn danger" data-act="stop-rep">' + (it.r ? 'Togli questa data e tutte le successive' : 'Togli questo mese e tutti i successivi') + '</button></div>' : '') +
+      (regola ? '<div class="actions"><button type="button" class="btn danger" data-act="stop-rep">' + (it.r || regola.passo ? 'Togli questa data e tutte le successive' : 'Togli questo mese e tutti i successivi') + '</button></div>' : '') +
       (isNew ? '' : '<div class="actions"><button type="button" class="btn" data-act="move" data-d="-1">‹ Mese prima<br><small>' + esc(label(shift(cur, -1))) + '</small></button><button type="button" class="btn" data-act="move" data-d="1">Mese dopo ›<br><small>' + esc(label(shift(cur, 1))) + '</small></button></div>') +
       '</form>';
   }
@@ -533,7 +549,7 @@ button:disabled{opacity:.6;cursor:default}
         if (editing === i.id) { h += '<li>' + formHtml(i) + '</li>'; return; }
         h += '<li class="item"><button class="row" data-act="edit" data-id="' + esc(i.id) + '">' +
           '<span class="day ' + (isCont ? 'cont' : 'conto') + '" aria-label="' + esc(frase(cur, i.day).t) + '"><span class="dm">' + MESI3[realMonth(cur, i.day)] + '</span><span class="dn">' + i.day + '</span></span>' +
-          '<span><span class="name">' + esc(i.name) + '</span><span class="meta" style="display:block"><span class="tag ' + (isCont ? 'cont' : 'conto') + '">' + (isCont ? 'Contanti' : 'Banca') + '</span>' + (dataVera(cur, i.day) ? ' <span class="wd">· ' + GIORNI[dataVera(cur, i.day).getDay()] + '</span>' : '') + (regolaDi(i) ? ' <span class="wd">· ' + (i.r ? frequenzaSett(i.r) : 'ogni mese') + '</span>' : '') + '</span></span>' +
+          '<span><span class="name">' + esc(i.name) + '</span><span class="meta" style="display:block"><span class="tag ' + (isCont ? 'cont' : 'conto') + '">' + (isCont ? 'Contanti' : 'Banca') + '</span>' + (dataVera(cur, i.day) ? ' <span class="wd">· ' + GIORNI[dataVera(cur, i.day).getDay()] + '</span>' : '') + (regolaDi(i) ? ' <span class="wd">· ' + (i.r ? frequenzaSett(i.r) : frequenza(regolaDi(i))) + '</span>' : '') + '</span></span>' +
           '<span class="amt">' + eur(i.amt) + '</span></button>' +
           '<button type="button" class="trash" data-act="trash" data-id="' + esc(i.id) + '" aria-label="Elimina ' + esc(i.name) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/><path d="M10 11v6M14 11v6"/></svg></button></li>';
       });
@@ -1238,7 +1254,17 @@ button:disabled{opacity:.6;cursor:default}
 
   // ---- spese ricorrenti ogni mese: si gestiscono qui ----
   var GIORNI_SETT = GIORNI;
-  function tipoDi(r){ return r.w != null && r.day == null ? (r.ogni === 2 ? 'sett2' : 'sett') : 'mese'; }
+  function tipoDi(r){
+    if (r.w != null && r.day == null) return r.ogni === 2 ? 'sett2' : 'sett';
+    return r.passo === 6 ? 'sei' : (r.passo === 12 ? 'anno' : 'mese');
+  }
+  // la prossima volta di una semestrale o annuale, dal mese in corso in poi
+  function prossimaDi(r){
+    var k = periodOf(new Date()); if (r.from > k) k = r.from;
+    var d = primaDal(k, r.ancora, r.passo, r.day);
+    // se quella di questo mese è già passata, si guarda alla successiva
+    return isoDi(d) < isoDi(new Date()) ? primaDal(shift(k, 1), r.ancora, r.passo, r.day) : d;
+  }
   function dataIso(v){
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || '');
     if (!m) return null;
@@ -1250,7 +1276,7 @@ button:disabled{opacity:.6;cursor:default}
     var t = form.getAttribute('data-tipo');
     var rad = form.querySelector('input[name=rtipo]:checked');
     if (rad) t = rad.value;
-    Array.prototype.forEach.call(form.querySelectorAll('[data-rt]'), function(el){ el.hidden = el.getAttribute('data-rt') !== t; });
+    Array.prototype.forEach.call(form.querySelectorAll('[data-rt]'), function(el){ el.hidden = el.getAttribute('data-rt').split(' ').indexOf(t) < 0; });
     var h = form.querySelector('[data-rec-hint]');
     if (h) {
       var d = t === 'sett2' ? dataIso(form.elements.ancora.value) : null;
@@ -1262,6 +1288,13 @@ button:disabled{opacity:.6;cursor:default}
     var k = periodOf(new Date()); if (regola && regola.from > k) k = regola.from;
     var gm = parseInt(form.elements.day.value, 10), prima = null;
     if (t === 'mese') { if (gm >= 1 && gm <= 31) prima = dataVera(k, giornoPer(k, gm)); }
+    else if (PASSI[t]) {
+      var ap = dataIso(form.elements.ancora.value);
+      if (ap) {
+        gm = regola && form.elements.ancora.value === form.getAttribute('data-orig') ? regola.day : ap.getDate();
+        prima = primaDal(k, form.elements.ancora.value, PASSI[t], gm);
+      }
+    }
     else if (t === 'sett') prima = dateSettimanali(k, parseInt(form.elements.wd.value, 10))[0];
     else {
       var an = dataIso(form.elements.ancora.value);
@@ -1272,19 +1305,23 @@ button:disabled{opacity:.6;cursor:default}
   }
   function recForm(r){
     var tipo = r.tipo || 'mese', nuova = !r.id;
-    function hid(t){ return tipo === t ? '' : ' hidden'; }
+    var periodica = tipo === 'sei' || tipo === 'anno';
+    var dataCampo = periodica && !nuova ? isoDi(prossimaDi(r)) : (r.ancora || '');
+    function hid(t){ return t.split(' ').indexOf(tipo) >= 0 ? '' : ' hidden'; }
     function rad(v, testo){ return '<label class="seg"><input type="radio" name="rtipo" value="' + v + '"' + (tipo === v ? ' checked' : '') + '><span>' + testo + '</span></label>'; }
-    return '<form class="form" data-rec-form data-tipo="' + tipo + '" novalidate>' +
+    return '<form class="form" data-rec-form data-tipo="' + tipo + '" data-orig="' + esc(dataCampo) + '" novalidate>' +
       '<label>Nome<input type="text" name="name" autocomplete="off" placeholder="es. Mutuo" value="' + esc(r.name || '') + '"></label>' +
-      (nuova ? '<fieldset><legend>Quanto spesso</legend><div class="segs tre">' + rad('mese', 'Ogni mese') + rad('sett', 'Ogni settimana') + rad('sett2', 'Ogni 2 settimane') + '</div></fieldset>' : '') +
+      (nuova ? '<fieldset><legend>Quanto spesso</legend><div class="segs">' + rad('mese', 'Ogni mese') + rad('sett', 'Ogni settimana') + rad('sett2', 'Ogni 2 settimane') + rad('sei', 'Ogni 6 mesi') + rad('anno', 'Ogni anno') + '</div></fieldset>' : '') +
       '<div class="two">' +
         '<label>Importo (€)<input type="text" name="amt" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + (r.amt ? esc(String(r.amt).replace('.', ',')) : '') + '"></label>' +
         '<div data-rt="mese"' + hid('mese') + '><label>Giorno del mese<input type="text" name="day" inputmode="numeric" autocomplete="off" placeholder="GG" value="' + esc(r.day || '') + '"></label></div>' +
         '<div data-rt="sett"' + hid('sett') + '><label>Che giorno<select name="wd">' + [1,2,3,4,5,6,0].map(function(g){ return '<option value="' + g + '"' + (g === (r.w == null ? 1 : r.w) ? ' selected' : '') + '>' + GIORNI[g] + '</option>'; }).join('') + '</select></label></div>' +
-        '<div data-rt="sett2"' + hid('sett2') + '><label>Prima data<input type="date" name="ancora" value="' + esc(r.ancora || '') + '"></label></div>' +
+        '<div data-rt="sett2 sei anno"' + hid('sett2 sei anno') + '><label>' + (periodica && !nuova ? 'Prossima data' : 'Prima data') + '<input type="date" name="ancora" value="' + esc(dataCampo) + '"></label></div>' +
       '</div>' +
       '<p class="hint" data-rec-hint hidden></p>' +
       '<p class="note" data-rt="mese"' + hid('mese') + '>Se in un mese quel giorno non c\'è (per esempio il 31), la spesa va all\'ultimo giorno del mese.</p>' +
+      '<p class="note" data-rt="sei"' + hid('sei') + '>La spesa torna ogni 6 mesi a partire da quella data, e l\'app la mette da sola nel mese giusto.</p>' +
+      '<p class="note" data-rt="anno"' + hid('anno') + '>La spesa torna una volta all\'anno a partire da quella data, e l\'app la mette da sola nel mese giusto.</p>' +
       '<p class="note" data-rt="sett"' + hid('sett') + '>L\'app trova da sola tutte le date di quel giorno nel tuo mese: a volte sono 4, a volte 5.</p>' +
       '<p class="note" data-rt="sett2"' + hid('sett2') + '>Scegli la prima data: le altre cadono una ogni 2 settimane da lì, e l\'app le mette da sola in ogni mese.</p>' +
       campoFine(r.fine, false) +
@@ -1305,10 +1342,11 @@ button:disabled{opacity:.6;cursor:default}
     return (r.fine < isoDi(new Date()) ? ' · finita il ' : ' · fino al ') + dataLunga(r.fine);
   }
   function renderRicorrenti(){
-    var h = '<header class="top"><div class="mid"><h1 class="month">Spese ricorrenti</h1><p class="sub">Tornano da sole, ogni mese o ogni settimana</p></div></header>' +
+    var h = '<header class="top"><div class="mid"><h1 class="month">Spese ricorrenti</h1><p class="sub">Tornano da sole, alle scadenze che scegli</p></div></header>' +
       '<button class="yr-btn" data-act="rec-back">‹ Torna alle spese</button>';
     h += '<section class="sect"><h2>Ogni mese</h2><ul class="list">';
-    var mens = (state.monthly || []).slice().sort(function(a, b){ return (ord(a.day) - ord(b.day)) || a.name.localeCompare(b.name, 'it'); });
+    var mens = (state.monthly || []).filter(function(r){ return !r.passo; }).sort(function(a, b){ return (ord(a.day) - ord(b.day)) || a.name.localeCompare(b.name, 'it'); });
+    var lunghe = (state.monthly || []).filter(function(r){ return r.passo; }).sort(function(a, b){ return (prossimaDi(a) - prossimaDi(b)) || a.name.localeCompare(b.name, 'it'); });
     var sett = (state.weekly || []).slice().sort(function(a, b){ return a.name.localeCompare(b.name, 'it'); });
     mens.forEach(function(r){
       if (recEditing === r.id) { h += '<li>' + recForm(Object.assign({ tipo: 'mese' }, r)) + '</li>'; return; }
@@ -1316,7 +1354,7 @@ button:disabled{opacity:.6;cursor:default}
     });
     if (recEditing === 'new') h += '<li>' + recForm({ pay: 'conto', tipo: 'mese' }) + '</li>';
     h += '</ul>';
-    if (!mens.length && !sett.length && recEditing !== 'new') h += '<div class="empty"><p>Non hai ancora spese ricorrenti. Aggiungi per esempio il mutuo, l\'affitto o le bollette: ogni mese le trovi già inserite. Puoi anche sceglierne una che torna ogni settimana o ogni 2 settimane.</p></div>';
+    if (!mens.length && !sett.length && !lunghe.length && recEditing !== 'new') h += '<div class="empty"><p>Non hai ancora spese ricorrenti. Aggiungi per esempio il mutuo, l\'affitto o le bollette: ogni mese le trovi già inserite. Puoi anche sceglierne una che torna ogni settimana, ogni 2 settimane, ogni 6 mesi o ogni anno.</p></div>';
     if (recEditing !== 'new') h += '<div class="more"><button class="btn wide" data-act="rec-add">Aggiungi una spesa ricorrente</button></div>';
     h += '</section>';
     if (sett.length) {
@@ -1326,6 +1364,15 @@ button:disabled{opacity:.6;cursor:default}
         if (recEditing === r.id) { h += '<li>' + recForm(Object.assign({}, r, { tipo: t })) + '</li>'; return; }
         var quando = t === 'sett2' ? 'ogni 2 settimane, di ' + GIORNI[r.w] : 'ogni ' + GIORNI[r.w];
         h += '<li><button class="rec-row" data-act="rec-edit" data-id="' + esc(r.id) + '"><span class="rn"><b>' + esc(r.name) + '</b><span>' + quando + ' · ' + (r.pay === 'contanti' ? 'Contanti' : 'Banca') + finoA(r) + '</span></span><span class="ra">' + eur(r.amt) + '</span></button></li>';
+      });
+      h += '</ul></section>';
+    }
+    if (lunghe.length) {
+      h += '<section class="sect"><h2>Ogni 6 mesi e ogni anno</h2><ul class="list">';
+      lunghe.forEach(function(r){
+        if (recEditing === r.id) { h += '<li>' + recForm(Object.assign({}, r, { tipo: tipoDi(r) })) + '</li>'; return; }
+        var pr = isoDi(prossimaDi(r)), finita = r.fine && (pr > r.fine || r.fine < isoDi(new Date()));
+        h += '<li><button class="rec-row" data-act="rec-edit" data-id="' + esc(r.id) + '"><span class="rn"><b>' + esc(r.name) + '</b><span>' + frequenza(r) + (finita ? '' : ', prossima il ' + dataLunga(pr)) + ' · ' + (r.pay === 'contanti' ? 'Contanti' : 'Banca') + finoA(r) + '</span></span><span class="ra">' + eur(r.amt) + '</span></button></li>';
       });
       h += '</ul></section>';
     }
@@ -1347,7 +1394,7 @@ button:disabled{opacity:.6;cursor:default}
     if (!name) recError = 'Scrivi il nome della spesa.';
     else if (!(amt > 0)) recError = 'Scrivi un importo, ad esempio 450,00.';
     else if (tipo === 'mese' && !(day >= 1 && day <= 31)) recError = 'Il giorno deve essere tra 1 e 31.';
-    else if (tipo === 'sett2' && !anc) recError = 'Scegli la prima data.';
+    else if ((tipo === 'sett2' || tipo === 'sei' || tipo === 'anno') && !anc) recError = 'Scegli la data.';
     else recError = '';
     if (recError) {
       render();
@@ -1369,13 +1416,33 @@ button:disabled{opacity:.6;cursor:default}
     var wFinale = tipo === 'sett2' ? anc.getDay() : wd;
     if (recEditing === 'new') {
       var nr = { id: newId(), name: name, amt: amt, pay: pay, from: oggiP, done: {} };
-      if (tipo === 'mese') nr.day = day; else nr.w = wFinale;
+      if (tipo === 'mese') nr.day = day;
+      else if (PASSI[tipo]) {
+        nr.day = anc.getDate(); nr.passo = PASSI[tipo]; nr.ancora = rawAn;
+        if (periodOf(anc) > oggiP) nr.from = periodOf(anc);
+      }
+      else nr.w = wFinale;
       if (tipo === 'sett2') { nr.ogni = 2; nr.ancora = rawAn; }
       if (fine) nr.fine = fine;
-      (tipo === 'mese' ? state.monthly : state.weekly).push(nr);
+      (PASSI[tipo] ? state.monthly : state.weekly).push(nr);
     } else {
       var id = recEditing;
-      if (tipo === 'mese') {
+      if (tipo === 'sei' || tipo === 'anno') {
+        var nuovaData = rawAn !== form.getAttribute('data-orig');
+        state.monthly.forEach(function(r){
+          if (r.id !== id) return;
+          r.name = name; r.amt = amt; r.pay = pay;
+          if (nuovaData) {
+            // data cambiata: dal mese in corso in poi si rifà tutto contando da lì
+            r.day = anc.getDate(); r.ancora = rawAn; r.from = periodOf(anc) > oggiP ? periodOf(anc) : oggiP;
+            Object.keys(r.done || {}).forEach(function(k){ if (k >= oggiP) delete r.done[k]; });
+            state.items = state.items.filter(function(i){ return !(i.rm === id && i.m >= oggiP); });
+          } else {
+            state.items.forEach(function(i){ if (i.rm === id && i.m >= oggiP) { i.name = name; i.amt = amt; i.pay = pay; } });
+          }
+          impostaFine(r, fine, oggiP);
+        });
+      } else if (tipo === 'mese') {
         state.monthly.forEach(function(r){ if (r.id === id) { r.name = name; r.amt = amt; r.day = day; r.pay = pay; } });
         // le voci dal mese in corso in poi prendono i nuovi dati
         state.items.forEach(function(i){
@@ -1721,7 +1788,7 @@ button:disabled{opacity:.6;cursor:default}
     var rep = f.elements.rep ? f.elements.rep.value : 'una';
     var voce = state.items.filter(function(i){ return i.id === editing; })[0];
     var sett = editing === 'new' && rep === 'sett';
-    var mese = editing === 'new' && rep === 'mese';
+    var mese = editing === 'new' && !!PASSI[rep];
     var fine = f.elements.fine ? f.elements.fine.value : '';
     var wd = parseInt(f.elements.wd.value, 10);
     if (!name) formError = 'Scrivi il nome della spesa.';
@@ -1755,7 +1822,10 @@ button:disabled{opacity:.6;cursor:default}
     if (rep !== 'una') {
       var daVoce = editing !== 'new' ? voce : null;
       var regolaN = { id: newId(), name: name, amt: amt, pay: pay, from: cur, done: {} };
-      if (rep === 'mese') regolaN.day = day;
+      if (PASSI[rep]) {
+        regolaN.day = day;
+        if (rep !== 'mese') { regolaN.passo = PASSI[rep]; regolaN.ancora = isoDi(dataVera(cur, giornoPer(cur, day))); }
+      }
       else {
         var primaData = sett ? null : dataVera(cur, day);
         regolaN.w = sett ? wd : primaData.getDay();
@@ -1763,17 +1833,17 @@ button:disabled{opacity:.6;cursor:default}
         if (rep === 'sett2') { regolaN.ogni = 2; regolaN.ancora = isoDi(primaData || dateSettimanali(cur, wd)[0]); }
       }
       if (fine) regolaN.fine = fine;
-      var lista = rep === 'mese' ? 'monthly' : 'weekly';
+      var lista = PASSI[rep] ? 'monthly' : 'weekly';
       if (!state[lista]) state[lista] = [];
       state[lista].push(regolaN);
       if (daVoce) {
         regolaN.adotta = true;
         delete daVoce.r; delete daVoce.rm;
-        daVoce[rep === 'mese' ? 'rm' : 'r'] = regolaN.id;
+        daVoce[PASSI[rep] ? 'rm' : 'r'] = regolaN.id;
       } else if (rep === 'sett2' && !sett) {
         regolaN.adotta = true;
       }
-      if (rep === 'mese') riempiMensili(cur); else riempiSettimanali(cur);
+      if (PASSI[rep]) riempiMensili(cur); else riempiSettimanali(cur);
     }
     editing = null; armedDelete = false;
     schedule(); render();
@@ -1795,11 +1865,12 @@ button:disabled{opacity:.6;cursor:default}
     if (!fz.hidden) {
       var tipo = regola ? tipoDi(regola) : rep, prima = null;
       if (regola) {
-        prima = dataVera(voce.m, voce.day) || dateRegola(regola, voce.m)[0];
-        if (prima && tipo !== 'mese') while (prima.getDay() !== regola.w) prima = new Date(prima.getFullYear(), prima.getMonth(), prima.getDate() + 1);
+        if (regola.passo) prima = primaDal(voce.m, regola.ancora, regola.passo, regola.day);
+        else prima = dataVera(voce.m, voce.day) || dateRegola(regola, voce.m)[0];
+        if (prima && !PASSI[tipo]) while (prima.getDay() !== regola.w) prima = new Date(prima.getFullYear(), prima.getMonth(), prima.getDate() + 1);
       }
       else if (sett) prima = dateSettimanali(cur, parseInt(form.elements.wd.value, 10))[0];
-      else if (valido) prima = dataVera(cur, tipo === 'mese' ? giornoPer(cur, v) : v);
+      else if (valido) prima = dataVera(cur, PASSI[tipo] ? giornoPer(cur, v) : v);
       var gm = regola ? regola.day : v;
       var sel = form.elements.fine;
       opzioniFine(sel, prima ? prossimeDate(tipo, prima, gm) : [], sel.value, !regola, tipo + '|' + (prima ? isoDi(prima) : '') + '|' + gm);
